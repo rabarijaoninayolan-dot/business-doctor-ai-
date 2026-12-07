@@ -1,0 +1,18 @@
+
+@import "tailwindcss";
+
+:root {
+  --background: #0B1220;
+  --foreground: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #0B1220;
+  color: #ffffff;
+  font-family: Arial, sans-serif;
+}
