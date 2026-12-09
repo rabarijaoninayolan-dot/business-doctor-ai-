@@ -3,8 +3,7 @@ import { NextResponse } from "next/server";
 
 export async function POST(request: Request) {
   try {
-    const { company, sector, problem } =
-      await request.json();
+    const { company, sector, problem } = await request.json();
 
     if (!company || !problem) {
       return NextResponse.json(
@@ -13,55 +12,65 @@ export async function POST(request: Request) {
       );
     }
 
-    const apiKey = process.env.OPENAI_API_KEY;
+    const text = String(problem).toLowerCase();
 
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: "Configuration IA manquante." },
-        { status: 500 }
-      );
-    }
+    let diagnosis = "Problème général de gestion";
+    let causes = "Organisation et processus internes à examiner.";
+    let solutions = [
+      "Analyser la situation de l'entreprise.",
+      "Identifier les causes principales.",
+      "Établir un plan d'action.",
+    ];
 
-    const response = await fetch(
-      "https://api.openai.com/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: "gpt-4.1-mini",
-          messages: [
-            {
-              role: "system",
-              content:
-                "Tu es BUSINESS DOCTOR AI, un assistant spécialisé dans le diagnostic et l'amélioration des entreprises. Analyse les problèmes, identifie les causes possibles et propose des solutions concrètes, des priorités et des indicateurs de suivi. Ne présente pas tes hypothèses comme des faits."
-            },
-            {
-              role: "user",
-              content: `Entreprise : ${company}
-Secteur : ${sector}
-Problème : ${problem}`
-            }
-          ]
-        })
-      }
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      return NextResponse.json(
-        { error: "Erreur pendant le diagnostic IA." },
-        { status: 502 }
-      );
+    if (
+      text.includes("vente") ||
+      text.includes("client") ||
+      text.includes("chiffre")
+    ) {
+      diagnosis = "Baisse des ventes";
+      causes = "Stratégie commerciale ou acquisition de clients insuffisante.";
+      solutions = [
+        "Analyser les besoins des clients.",
+        "Améliorer la stratégie marketing.",
+        "Développer la fidélisation des clients.",
+      ];
+    } else if (
+      text.includes("argent") ||
+      text.includes("finance") ||
+      text.includes("budget") ||
+      text.includes("trésorerie")
+    ) {
+      diagnosis = "Difficulté financière";
+      causes = "Gestion des dépenses ou des flux de trésorerie à améliorer.";
+      solutions = [
+        "Analyser les dépenses.",
+        "Préparer un budget prévisionnel.",
+        "Suivre les entrées et sorties d'argent.",
+      ];
+    } else if (
+      text.includes("employé") ||
+      text.includes("personnel") ||
+      text.includes("équipe")
+    ) {
+      diagnosis = "Problème de gestion du personnel";
+      causes = "Communication ou organisation de l'équipe à améliorer.";
+      solutions = [
+        "Clarifier les responsabilités.",
+        "Améliorer la communication interne.",
+        "Mettre en place des objectifs mesurables.",
+      ];
     }
 
     return NextResponse.json({
-      result:
-        data.choices?.[0]?.message?.content ||
-        "Aucun diagnostic disponible."
+      success: true,
+      result: {
+        company,
+        sector: sector || "Non précisé",
+        diagnosis,
+        causes,
+        solutions,
+        note: "Diagnostic préliminaire automatisé. Les résultats doivent être vérifiés."
+      }
     });
 
   } catch {
