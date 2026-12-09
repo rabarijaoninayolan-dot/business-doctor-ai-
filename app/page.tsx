@@ -10,137 +10,229 @@ export default function Home() {
   const [result, setResult] = useState("");
   const [loading, setLoading] = useState(false);
 
-  function diagnose() {
+  async function diagnose() {
     if (!company.trim() || !problem.trim()) {
-      setResult("Veuillez remplir le nom de votre entreprise et décrire son problème.");
+      setResult(
+        "Veuillez remplir le nom de votre entreprise et décrire son problème."
+      );
       return;
     }
 
     setLoading(true);
     setResult("");
 
-    setTimeout(() => {
+    try {
+      const response = await fetch("/api/route", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          company,
+          sector,
+          problem,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "Une erreur est survenue."
+        );
+      }
+
+      if (typeof data.result === "string") {
+        setResult(data.result);
+      } else if (data.diagnosis) {
+        setResult(
+          [
+            "DIAGNOSTIC :",
+            data.diagnosis,
+            "",
+            "CAUSES :",
+            data.causes,
+            "",
+            "SOLUTIONS :",
+            data.solutions,
+            "",
+            data.note || "",
+          ]
+            .filter(Boolean)
+            .join("\n")
+        );
+      } else {
+        setResult(
+          "Analyse reçue, mais le résultat est incomplet."
+        );
+      }
+    } catch (error) {
       setResult(
-        "Diagnostic initial : votre entreprise doit analyser ce problème en détail. Identifiez sa cause, évaluez son impact financier et établissez un plan d'action mesurable. Cette analyse est une première orientation, pas un diagnostic professionnel vérifié."
+        error instanceof Error
+          ? error.message
+          : "Impossible de contacter le serveur."
       );
+    } finally {
       setLoading(false);
-    }, 1200);
+    }
   }
 
+  const fieldStyle = {
+    width: "100%",
+    padding: "15px",
+    marginTop: "10px",
+    marginBottom: "22px",
+    background: "#071426",
+    color: "white",
+    border: "1px solid #405675",
+    borderRadius: "12px",
+    fontSize: "16px",
+    boxSizing: "border-box" as const,
+  };
+
   return (
-    <main style={{
-      minHeight: "100vh",
-      background: "#071426",
-      color: "white",
-      padding: "28px 18px",
-      fontFamily: "Arial, sans-serif"
-    }}>
-      <header style={{ marginBottom: 35 }}>
-        <div style={{ color: "#60A5FA", fontWeight: "bold" }}>
-          BUSINESS DOCTOR AI
-        </div>
-        <h1 style={{ fontSize: 30 }}>
-          Votre entreprise, notre priorité.
-        </h1>
-        <p style={{ color: "#AAB8CC" }}>
-          Détectez les problèmes et découvrez des pistes de solutions intelligentes.
-        </p>
-      </header>
+    <main
+      style={{
+        minHeight: "100vh",
+        background: "#071426",
+        color: "white",
+        padding: "30px 18px",
+        fontFamily: "Arial, sans-serif",
+      }}
+    >
+      <div style={{ maxWidth: "750px", margin: "auto" }}>
 
-      <section style={{
-        background: "#10233D",
-        padding: 20,
-        borderRadius: 16,
-        border: "1px solid #29476B"
-      }}>
-        <h2>Diagnostic d'entreprise</h2>
+        <header style={{ marginBottom: "35px" }}>
+          <div
+            style={{
+              color: "#60A5FA",
+              fontSize: "20px",
+              fontWeight: "bold",
+            }}
+          >
+            BUSINESS DOCTOR AI
+          </div>
 
-        <label>Nom de votre entreprise</label>
-        <input
-          value={company}
-          onChange={(e) => setCompany(e.target.value)}
-          placeholder="Nom de l'entreprise"
-          style={fieldStyle}
-        />
+          <h1 style={{ fontSize: "36px", lineHeight: 1.2 }}>
+            Votre entreprise, notre priorité.
+          </h1>
 
-        <label>Secteur d'activité</label>
-        <select
-          value={sector}
-          onChange={(e) => setSector(e.target.value)}
-          style={fieldStyle}
-        >
-          <option>Commerce</option>
-          <option>Technologie</option>
-          <option>Finance</option>
-          <option>Industrie</option>
-          <option>Services</option>
-          <option>Agriculture</option>
-          <option>Autre</option>
-        </select>
+          <p
+            style={{
+              color: "#AAB8CC",
+              fontSize: "18px",
+              lineHeight: 1.6,
+            }}
+          >
+            Détectez les problèmes et découvrez des
+            pistes de solutions intelligentes.
+          </p>
+        </header>
 
-        <label>Décrivez votre problème</label>
-        <textarea
-          value={problem}
-          onChange={(e) => setProblem(e.target.value)}
-          placeholder="Quel problème rencontre votre entreprise ?"
-          rows={5}
-          style={fieldStyle}
-        />
-
-        <button
-          onClick={diagnose}
-          disabled={loading}
+        <section
           style={{
-            width: "100%",
-            padding: 16,
-            background: "#2563EB",
-            color: "white",
-            border: "none",
-            borderRadius: 10,
-            fontSize: 16,
-            fontWeight: "bold",
-            marginTop: 18
+            background: "#10233D",
+            padding: "24px",
+            borderRadius: "20px",
+            border: "1px solid #29476B",
           }}
         >
-          {loading ? "Analyse en cours..." : "Analyser mon entreprise"}
-        </button>
+          <h2>Diagnostic d'entreprise</h2>
 
-        {result && (
-          <div style={{
-            background: "#193653",
-            padding: 16,
-            borderRadius: 10,
-            marginTop: 20,
-            lineHeight: 1.7
-          }}>
-            <h3>Résultat de l'analyse</h3>
-            <p>{result}</p>
-          </div>
-        )}
-      </section>
+          <label>Nom de votre entreprise</label>
 
-      <footer style={{
-        textAlign: "center",
-        color: "#8295AD",
-        marginTop: 35
-      }}>
-        BUSINESS DOCTOR AI © 2026
-        <p>Intelligence au service des entreprises du monde entier.</p>
-      </footer>
+          <input
+            value={company}
+            onChange={(e) => setCompany(e.target.value)}
+            placeholder="Nom de l'entreprise"
+            style={fieldStyle}
+          />
+
+          <label>Secteur d'activité</label>
+
+          <select
+            value={sector}
+            onChange={(e) => setSector(e.target.value)}
+            style={fieldStyle}
+          >
+            <option>Commerce</option>
+            <option>Technologie</option>
+            <option>Finance</option>
+            <option>Industrie</option>
+            <option>Restauration</option>
+            <option>Transport</option>
+            <option>Tourisme</option>
+            <option>Agriculture</option>
+            <option>Services</option>
+            <option>Autre</option>
+          </select>
+
+          <label>Décrivez votre problème</label>
+
+          <textarea
+            value={problem}
+            onChange={(e) => setProblem(e.target.value)}
+            placeholder="Quel problème rencontre votre entreprise ?"
+            rows={6}
+            style={{
+              ...fieldStyle,
+              resize: "vertical",
+            }}
+          />
+
+          <button
+            onClick={diagnose}
+            disabled={loading}
+            style={{
+              width: "100%",
+              padding: "19px",
+              background: loading ? "#526987" : "#2563EB",
+              color: "white",
+              border: "none",
+              borderRadius: "12px",
+              fontSize: "18px",
+              fontWeight: "bold",
+              cursor: loading ? "wait" : "pointer",
+            }}
+          >
+            {loading
+              ? "Analyse en cours..."
+              : "Analyser mon entreprise"}
+          </button>
+
+          {result && (
+            <div
+              style={{
+                marginTop: "25px",
+                padding: "22px",
+                background: "#193955",
+                borderRadius: "14px",
+                lineHeight: 1.8,
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+              }}
+            >
+              <h3>Résultat de l'analyse</h3>
+              {result}
+            </div>
+          )}
+        </section>
+
+        <footer
+          style={{
+            textAlign: "center",
+            color: "#8799B1",
+            marginTop: "55px",
+            lineHeight: 1.8,
+          }}
+        >
+          BUSINESS DOCTOR AI © 2026
+          <br />
+          Intelligence au service des entreprises
+          du monde entier.
+        </footer>
+
+      </div>
     </main>
   );
 }
-
-const fieldStyle = {
-  display: "block",
-  width: "100%",
-  boxSizing: "border-box" as const,
-  padding: 13,
-  marginTop: 9,
-  marginBottom: 20,
-  borderRadius: 8,
-  border: "1px solid #45617F",
-  background: "#071426",
-  color: "white",
-  fontSize: 16
-};
