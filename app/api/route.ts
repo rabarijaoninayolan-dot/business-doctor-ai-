@@ -1,20 +1,26 @@
 
 import { NextResponse } from "next/server";
 
-function normalize(value: string) {
+type Rule = {
+  name: string;
+  keywords: string[];
+  diagnosis: string;
+  causes: string[];
+  solutions: string[];
+  priority: string;
+};
+
+function normalize(value: string): string {
   return value
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
 }
 
-const rules = [
+const rules: Rule[] = [
   {
     name: "Ventes et clients",
-    keywords: [
-      "vente", "ventes", "client", "clients",
-      "chiffre", "baisse des ventes", "manque de clients"
-    ],
+    keywords: ["vente", "ventes", "client", "clients", "chiffre", "baisse des ventes"],
     diagnosis: "Difficultés commerciales",
     causes: [
       "Stratégie commerciale insuffisante",
@@ -30,10 +36,7 @@ const rules = [
   },
   {
     name: "Finances",
-    keywords: [
-      "argent", "finance", "financier", "budget",
-      "tresorerie", "depenses", "dette", "perte"
-    ],
+    keywords: ["argent", "finance", "financier", "budget", "tresorerie", "depenses", "dette", "perte"],
     diagnosis: "Difficultés financières",
     causes: [
       "Mauvaise maîtrise des dépenses",
@@ -49,10 +52,7 @@ const rules = [
   },
   {
     name: "Personnel",
-    keywords: [
-      "employe", "employes", "personnel",
-      "equipe", "salarie", "recrutement"
-    ],
+    keywords: ["employe", "employes", "personnel", "equipe", "salarie", "recrutement"],
     diagnosis: "Problème de gestion du personnel",
     causes: [
       "Communication interne insuffisante",
@@ -68,10 +68,7 @@ const rules = [
   },
   {
     name: "Marketing",
-    keywords: [
-      "marketing", "publicite", "visibilite",
-      "reseaux sociaux", "communication", "promotion"
-    ],
+    keywords: ["marketing", "publicite", "visibilite", "reseaux sociaux", "communication", "promotion"],
     diagnosis: "Faiblesse de la stratégie marketing",
     causes: [
       "Visibilité insuffisante",
@@ -87,10 +84,7 @@ const rules = [
   },
   {
     name: "Organisation",
-    keywords: [
-      "organisation", "retard", "production",
-      "stock", "livraison", "gestion", "processus"
-    ],
+    keywords: ["organisation", "retard", "production", "stock", "livraison", "gestion", "processus"],
     diagnosis: "Problème d'organisation interne",
     causes: [
       "Processus de travail inefficaces",
@@ -107,65 +101,95 @@ const rules = [
 ];
 
 export async function POST(request: Request) {
+  let body: unknown;
+
   try {
-    const body = await request.json();
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { success: false, error: "Format de requête invalide." },
+      { status: 400 }
+    );
+  }
 
-    const company = body.company;
-    const sector = body.sector;
-    const problem = body.problem;
+  if (!body || typeof body !== "object") {
+    return NextResponse.json(
+      { success: false, error: "Données invalides." },
+      { status: 400 }
+    );
+  }
 
-    if (
-      typeof company !== "string" ||
-      typeof problem !== "string" ||
-      !company.trim() ||
-      !problem.trim()
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Veuillez renseigner le nom de l'entreprise et son problème."
-        },
-        { status: 400 }
-      );
-    }
+  const data = body as Record<string, unknown>;
 
-    const text = normalize(problem);
+  const company =
+    typeof data.company === "string" ? data.company.trim() : "";
 
-    const detected = rules.filter(rule =>
-      rule.keywords.some(keyword =>
-        text.includes(normalize(keyword))
+  const problem =
+    typeof data.problem === "string" ? data.problem.trim() : "";
+
+  const sector =
+    typeof data.sector === "string" && data.sector.trim()
+      ? data.sector.trim()
+      : "Non précisé";
+
+  if (!company || !problem) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Veuillez renseigner le nom de l'entreprise et décrire son problème."
+      },
+      { status: 400 }
+    );
+  }
+
+  if (company.length > 120 || problem.length > 5000) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Le nom de l'entreprise ou la description est trop long."
+      },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const normalizedProblem = normalize(problem);
+
+    const detected = rules.filter((rule) =>
+      rule.keywords.some((keyword) =>
+        normalizedProblem.includes(normalize(keyword))
       )
     );
 
-    const problems = detected.length > 0
-      ? detected
-      : [{
-          name: "Gestion générale",
-          diagnosis: "Problème général de gestion",
-          causes: [
-            "Organisation et processus internes à examiner",
-            "Informations supplémentaires nécessaires"
-          ],
-          solutions: [
-            "Analyser la situation de l'entreprise",
-            "Identifier les causes principales",
-            "Établir un plan d'action mesurable"
-          ],
-          priority: "À évaluer"
-        }];
+    const problems = detected.length > 0 ? detected : [
+      {
+        name: "Gestion générale",
+        diagnosis: "Problème général de gestion à approfondir",
+        causes: [
+          "Les informations fournies ne permettent pas encore d'identifier une cause précise",
+          "Les processus internes doivent être examinés"
+        ],
+        solutions: [
+          "Décrire les conséquences concrètes du problème",
+          "Examiner les données commerciales, financières et opérationnelles",
+          "Définir un objectif mesurable"
+        ],
+        priority: "À évaluer"
+      }
+    ];
 
     const causes = Array.from(
-      new Set(problems.flatMap(item => item.causes))
+      new Set(problems.flatMap((item) => item.causes))
     );
 
     const solutions = Array.from(
-      new Set(problems.flatMap(item => item.solutions))
+      new Set(problems.flatMap((item) => item.solutions))
     );
 
     const actionPlan = [
       {
         step: 1,
-        task: "Identifier et confirmer les problèmes.",
+        task: "Rassembler les informations et confirmer les problèmes.",
         period: "Semaine 1"
       },
       {
@@ -183,16 +207,13 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       result: {
-        company: company.trim(),
-        sector: typeof sector === "string"
-          ? sector
-          : "Non précisé",
-        diagnosis: problems.map(item => item.diagnosis),
-        problems,
+        company,
+        sector,
+        diagnosis: problems.map((item) => item.diagnosis),
         causes,
         solutions,
         actionPlan,
-        note: "Diagnostic automatisé préliminaire. Les causes et les impacts financiers doivent être vérifiés avec les données réelles de l'entreprise."
+        note: "Diagnostic automatisé préliminaire basé sur les informations fournies. Vérifiez les causes avec les données réelles de l'entreprise."
       }
     });
 
@@ -202,9 +223,16 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: "Erreur du serveur. Veuillez réessayer."
+        error: "Une erreur inattendue est survenue pendant le diagnostic."
       },
       { status: 500 }
     );
   }
+}
+
+export async function GET() {
+  return NextResponse.json({
+    success: true,
+    message: "Business Doctor AI API fonctionne."
+  });
 }
