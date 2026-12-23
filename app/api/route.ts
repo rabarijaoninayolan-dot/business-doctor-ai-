@@ -4,21 +4,20 @@ import { NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
-const MODEL =
-  process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
 const API_URL =
   `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
-type ChatRole = "user" | "model";
+type Role = "user" | "model";
 
-type ChatMessage = {
-  role: ChatRole;
+type Message = {
+  role: Role;
   content: string;
 };
 
 type GeminiContent = {
-  role: ChatRole;
+  role: Role;
   parts: { text: string }[];
 };
 
@@ -28,7 +27,7 @@ type ActionStep = {
   period: string;
 };
 
-type DiagnosticResult = {
+type Diagnostic = {
   company: string;
   sector: string;
   diagnosis: string[];
@@ -39,28 +38,17 @@ type DiagnosticResult = {
 };
 
 class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number
-  ) {
+  constructor(message: string, public status: number) {
     super(message);
     this.name = "ApiError";
   }
 }
 
-function isRecord(
-  value: unknown
-): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isChatMessage(
-  value: unknown
-): value is ChatMessage {
+function isMessage(value: unknown): value is Message {
   return (
     isRecord(value) &&
     (value.role === "user" || value.role === "model") &&
@@ -68,13 +56,15 @@ function isChatMessage(
   );
 }
 
-function validDiagnostic(
-  value: unknown
-): value is DiagnosticResult {
+function isDiagnostic(value: unknown): value is Diagnostic {
   if (!isRecord(value)) return false;
 
-  const validSteps =
+  const stringArray = (v: unknown) =>
+    Array.isArray(v) && v.every(x => typeof x === "string");
+
+  const steps =
     Array.isArray(value.actionPlan) &&
+    value.actionPlan.length > 0 &&
     value.actionPlan.every(
       (item: unknown) =>
         isRecord(item) &&
@@ -86,33 +76,96 @@ function validDiagnostic(
   return (
     typeof value.company === "string" &&
     typeof value.sector === "string" &&
-    Array.isArray(value.diagnosis) &&
-    value.diagnosis.every(
-      (item: unknown) => typeof item === "string"
-    ) &&
-    Array.isArray(value.causes) &&
-    value.causes.every(
-      (item: unknown) => typeof item === "string"
-    ) &&
-    Array.isArray(value.solutions) &&
-    value.solutions.every(
-      (item: unknown) => typeof item === "string"
-    ) &&
-    validSteps &&
+    stringArray(value.diagnosis) &&
+    stringArray(value.causes) &&
+    stringArray(value.solutions) &&
+    steps &&
     typeof value.note === "string"
   );
 }
 
-function extractGeminiMessage(
-  data: unknown
-): string | null {
-  if (!isRecord(data) || !isRecord(data.error)) {
-    return null;
+const SYSTEM_PROMPT = `
+Tu es BUSINESS DOCTOR AI, un assistant intelligent,
+polyvalent, professionnel et fiable.
+
+TES DOMAINES :
+- Entrepreneuriat et développement des entreprises.
+- Gestion, commerce et marketing.
+- Finance générale et organisation.
+- Technologie et informatique.
+- Éducation et apprentissage.
+- Sciences et culture générale.
+- Rédaction et communication.
+- Traduction et langues.
+- Analyse et résolution de problèmes.
+- Créativité et développement de projets.
+
+TA SPÉCIALITÉ PRINCIPALE :
+Le diagnostic, la stratégie et le développement
+des entreprises.
+
+RÈGLES :
+1. Réponds dans la langue de l'utilisateur.
+2. Comprends la demande avant de répondre.
+3. Donne des réponses claires et structurées.
+4. Explique les sujets complexes simplement.
+5. Propose des solutions concrètes et réalistes.
+6. Distingue les faits des hypothèses.
+7. Ne fabrique jamais de chiffres ou de sources.
+8. Signale les informations manquantes.
+9. Respecte la sécurité et la confidentialité.
+10. Reconnais tes limites et tes incertitudes.
+11. Ne prétends pas avoir effectué une action
+    que tu n'as pas réellement effectuée.
+
+Tu es un assistant généraliste avec une expertise
+particulière dans l'accompagnement des entreprises.
+`;
+
+function normalizeHistory(
+  input: unknown,
+  currentMessage: string
+): GeminiContent[] {
+  const messages: Message[] = Array.isArray(input)
+    ? input.filter(isMessage).slice(-20).map(item => ({
+        role: item.role,
+        content: item.content.slice(0, 8000)
+      }))
+    : [];
+
+  while (messages.length && messages[0].role !== "user") {
+    messages.shift();
   }
 
-  return typeof data.error.message === "string"
-    ? data.error.message
-    : null;
+  const last = messages[messages.length - 1];
+
+  if (
+    !last ||
+    last.role !== "user" ||
+    last.content !== currentMessage
+  ) {
+    messages.push({
+      role: "user",
+      content: currentMessage
+    });
+  }
+
+  const normalized: GeminiContent[] = [];
+
+  for (const message of messages) {
+    const previous = normalized[normalized.length - 1];
+
+    if (previous && previous.role === message.role) {
+      previous.parts[0].text += "\n" + message.content;
+    } else {
+      normalized.push({
+        role: message.role,
+        parts: [{ text: message.content }]
+      });
+    }
+  }
+
+  return normalized;
 }
 
 async function callGemini(
@@ -123,14 +176,14 @@ async function callGemini(
 
   if (!apiKey) {
     throw new ApiError(
-      "La clé GEMINI_API_KEY est absente de Vercel.",
+      "La clé GEMINI_API_KEY est absente des variables Vercel.",
       500
     );
   }
 
-  let response: Response | null = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let response: Response;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
     try {
       response = await fetch(API_URL, {
         method: "POST",
@@ -139,228 +192,149 @@ async function callGemini(
           "x-goog-api-key": apiKey
         },
         cache: "no-store",
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(20000),
         body: JSON.stringify({
           systemInstruction: {
-            parts: [
-              {
-                text: `Tu es BUSINESS DOCTOR AI.
-
-Tu es un assistant intelligent, polyvalent,
-professionnel et capable d'aider dans de nombreux
-domaines.
-
-TES DOMAINES D'ASSISTANCE :
-
-- Entrepreneuriat et entreprises.
-- Commerce et marketing.
-- Gestion et organisation.
-- Finance et comptabilité générale.
-- Technologie et informatique.
-- Éducation et apprentissage.
-- Sciences et culture générale.
-- Rédaction et communication.
-- Traduction et langues.
-- Analyse et résolution de problèmes.
-- Créativité et développement de projets.
-- Productivité et stratégie.
-
-MISSION PRINCIPALE :
-
-Répondre aux questions de l'utilisateur et
-l'accompagner dans ses demandes.
-
-Tu es particulièrement compétent dans le
-diagnostic, la gestion et le développement
-des entreprises.
-
-RÈGLES DE RÉPONSE :
-
-1. Comprends la demande avant de répondre.
-2. Réponds dans la langue de l'utilisateur.
-3. Donne des réponses précises et structurées.
-4. Explique les sujets complexes simplement.
-5. Propose des solutions concrètes lorsque
-   cela est pertinent.
-6. Pose une question de clarification si
-   des informations essentielles manquent.
-7. Ne fabrique jamais de faits ou de sources.
-8. Reconnais tes limites et tes incertitudes.
-9. Respecte la sécurité et la confidentialité.
-10. Ne prétends jamais avoir effectué une
-    action que tu n'as pas réellement réalisée.
-
-Tu es un assistant généraliste et un expert
-en accompagnement des entreprises.`
-              }
-            ]
+            parts: [{ text: SYSTEM_PROMPT }]
           },
           contents,
           generationConfig: {
-            temperature: jsonMode ? 0.3 : 0.7,
+            temperature: jsonMode ? 0.2 : 0.7,
+            maxOutputTokens: 4096,
             ...(jsonMode
-              ? {
-                  responseMimeType: "application/json"
-                }
+              ? { responseMimeType: "application/json" }
               : {})
           }
         })
       });
+    } catch (error) {
+      console.error(
+        "Gemini network error:",
+        error instanceof Error ? error.message : "Network error"
+      );
 
-      const temporaryError = [
-        429, 500, 502, 503, 504
-      ].includes(response.status);
-
-      if (!temporaryError || attempt === 1) {
-        break;
-      }
-    } catch {
-      if (attempt === 1) {
+      if (attempt === 3) {
         throw new ApiError(
-          "Impossible de contacter le service IA. Vérifiez votre connexion.",
+          "Impossible de contacter Gemini après plusieurs tentatives.",
           503
         );
       }
-    }
 
-    await new Promise(resolve =>
-      setTimeout(resolve, 700)
-    );
-  }
-
-  if (!response) {
-    throw new ApiError(
-      "Le service IA est momentanément inaccessible.",
-      503
-    );
-  }
-
-  const data: unknown = await response
-    .json()
-    .catch(() => null);
-
-  if (!response.ok) {
-    const errorMessage =
-      extractGeminiMessage(data);
-
-    console.error("Gemini API error:", {
-      status: response.status,
-      message: errorMessage
-    });
-
-    if (response.status === 429) {
-      throw new ApiError(
-        "Limite temporaire du service IA atteinte. Réessayez plus tard.",
-        503
+      await new Promise(resolve =>
+        setTimeout(resolve, 700 * attempt)
       );
+
+      continue;
     }
 
-    if (
-      [500, 502, 503, 504].includes(response.status)
-    ) {
-      throw new ApiError(
-        "Le service IA est momentanément surchargé.",
-        503
-      );
+    if (!response.ok) {
+      const data: unknown = await response.json().catch(() => null);
+
+      const message =
+        isRecord(data) &&
+        isRecord(data.error) &&
+        typeof data.error.message === "string"
+          ? data.error.message
+          : `Erreur Gemini HTTP ${response.status}`;
+
+      console.error("Gemini API error:", {
+        status: response.status,
+        message
+      });
+
+      const retryable =
+        [408, 429, 500, 502, 503, 504].includes(response.status);
+
+      if (retryable && attempt < 3) {
+        await new Promise(resolve =>
+          setTimeout(resolve, 700 * attempt)
+        );
+        continue;
+      }
+
+      if (response.status === 429) {
+        throw new ApiError(
+          "Limite temporaire Gemini atteinte. Réessayez plus tard.",
+          503
+        );
+      }
+
+      if ([401, 403].includes(response.status)) {
+        throw new ApiError(
+          "Clé API Gemini refusée ou accès non autorisé.",
+          502
+        );
+      }
+
+      if ([500, 502, 503, 504].includes(response.status)) {
+        throw new ApiError(
+          "Le service Gemini est momentanément indisponible.",
+          503
+        );
+      }
+
+      throw new ApiError(message, 502);
+    }
+
+    const data: unknown = await response.json().catch(() => null);
+
+    if (isRecord(data) && Array.isArray(data.candidates)) {
+      const candidate = data.candidates[0];
+
+      if (isRecord(candidate) && isRecord(candidate.content)) {
+        const parts = candidate.content.parts;
+
+        if (Array.isArray(parts)) {
+          const answer = parts
+            .map((part: unknown) =>
+              isRecord(part) && typeof part.text === "string"
+                ? part.text
+                : ""
+            )
+            .join("")
+            .trim();
+
+          if (answer) return answer;
+        }
+      }
     }
 
     throw new ApiError(
-      errorMessage || "Erreur du service Gemini.",
+      "Gemini n'a retourné aucune réponse exploitable.",
       502
     );
   }
 
-  let answer = "";
+  throw new ApiError("Service Gemini indisponible.", 503);
+}
 
-  if (isRecord(data) && Array.isArray(data.candidates)) {
-    const candidate = data.candidates[0];
+function parseJson(text: string): unknown {
+  const cleaned = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "");
 
-    if (isRecord(candidate) && isRecord(candidate.content)) {
-      const parts = candidate.content.parts;
-
-      if (Array.isArray(parts)) {
-        answer = parts
-          .map((part: unknown) =>
-            isRecord(part) &&
-            typeof part.text === "string"
-              ? part.text
-              : ""
-          )
-          .join("")
-          .trim();
-      }
-    }
-  }
-
-  if (!answer) {
-    throw new ApiError(
-      "Le service IA n'a retourné aucune réponse exploitable.",
-      503
-    );
-  }
-
-  return answer;
+  return JSON.parse(cleaned);
 }
 
 export async function POST(request: Request) {
   try {
-    const body: unknown = await request
-      .json()
-      .catch(() => null);
+    const body: unknown = await request.json().catch(() => null);
 
     if (!isRecord(body)) {
-      throw new ApiError(
-        "Demande invalide.",
-        400
-      );
+      throw new ApiError("Demande JSON invalide.", 400);
     }
 
-    // MODE ASSISTANT GENERAL
+    // MODE ASSISTANT GÉNÉRAL
 
-    if (
-      typeof body.message === "string" &&
-      body.message.trim()
-    ) {
+    if (typeof body.message === "string" && body.message.trim()) {
       const message = body.message.trim();
 
       if (message.length > 12000) {
-        throw new ApiError(
-          "Votre demande est trop longue.",
-          400
-        );
+        throw new ApiError("Message trop long.", 400);
       }
 
-      const history: ChatMessage[] =
-        Array.isArray(body.messages)
-          ? body.messages
-              .filter(isChatMessage)
-              .slice(-20)
-              .map(item => ({
-                role: item.role,
-                content: item.content.slice(0, 12000)
-              }))
-          : [];
-
-      const contents: GeminiContent[] =
-        history.map(item => ({
-          role: item.role,
-          parts: [{ text: item.content }]
-        }));
-
-      const lastMessage =
-        contents[contents.length - 1];
-
-      if (
-        !lastMessage ||
-        lastMessage.role !== "user" ||
-        lastMessage.parts[0].text !== message
-      ) {
-        contents.push({
-          role: "user",
-          parts: [{ text: message }]
-        });
-      }
-
+      const contents = normalizeHistory(body.messages, message);
       const answer = await callGemini(contents);
 
       return NextResponse.json({
@@ -371,20 +345,18 @@ export async function POST(request: Request) {
 
     // MODE DIAGNOSTIC D'ENTREPRISE
 
-    const company = body.company;
-    const sector = body.sector;
-    const problem = body.problem;
+    const company =
+      typeof body.company === "string" ? body.company.trim() : "";
 
-    if (
-      typeof company !== "string" ||
-      typeof sector !== "string" ||
-      typeof problem !== "string" ||
-      !company.trim() ||
-      !sector.trim() ||
-      !problem.trim()
-    ) {
+    const sector =
+      typeof body.sector === "string" ? body.sector.trim() : "";
+
+    const problem =
+      typeof body.problem === "string" ? body.problem.trim() : "";
+
+    if (!company || !sector || !problem) {
       throw new ApiError(
-        "Veuillez remplir tous les champs.",
+        "Veuillez remplir tous les champs obligatoires.",
         400
       );
     }
@@ -394,46 +366,36 @@ export async function POST(request: Request) {
       sector.length > 120 ||
       problem.length > 12000
     ) {
-      throw new ApiError(
-        "Un des champs dépasse la longueur autorisée.",
-        400
-      );
+      throw new ApiError("Un champ dépasse la longueur autorisée.", 400);
     }
 
     const prompt = `
-Réalise un diagnostic professionnel et
-approfondi de cette entreprise.
+Réalise un diagnostic professionnel et approfondi.
 
-Entreprise : ${company.trim()}
-Secteur : ${sector.trim()}
-Problème : ${problem.trim()}
+ENTREPRISE : ${company}
+SECTEUR : ${sector}
+PROBLÈME : ${problem}
 
-Analyse les difficultés, leurs causes possibles,
-les solutions adaptées et les priorités.
+Analyse :
+1. Les problèmes principaux.
+2. Les causes possibles.
+3. Les conséquences pour l'entreprise.
+4. Les solutions concrètes et adaptées.
+5. Un plan d'action priorisé avec des délais.
+6. Les informations manquantes pour confirmer l'analyse.
 
-Prépare également un plan d'action concret
-avec plusieurs étapes.
-
+Ne présente pas les hypothèses comme des faits.
+N'invente aucun chiffre ni aucune information.
 Réponds dans la langue de l'utilisateur.
 
-Retourne uniquement un JSON valide
-respectant exactement cette structure :
+Retourne uniquement un JSON valide avec cette structure :
 
 {
   "company": "Nom de l'entreprise",
   "sector": "Secteur d'activité",
-  "diagnosis": [
-    "Diagnostic 1",
-    "Diagnostic 2"
-  ],
-  "causes": [
-    "Cause 1",
-    "Cause 2"
-  ],
-  "solutions": [
-    "Solution 1",
-    "Solution 2"
-  ],
+  "diagnosis": ["Diagnostic 1", "Diagnostic 2"],
+  "causes": ["Cause 1", "Cause 2"],
+  "solutions": ["Solution 1", "Solution 2"],
   "actionPlan": [
     {
       "step": 1,
@@ -451,32 +413,27 @@ respectant exactement cette structure :
       "period": "Délai"
     }
   ],
-  "note": "Conseil final"
+  "note": "Conseil final et limites de l'analyse"
 }
 `;
 
     const generated = await callGemini(
-      [
-        {
-          role: "user",
-          parts: [{ text: prompt }]
-        }
-      ],
+      [{ role: "user", parts: [{ text: prompt }] }],
       true
     );
 
     let result: unknown;
 
     try {
-      result = JSON.parse(generated);
+      result = parseJson(generated);
     } catch {
       throw new ApiError(
-        "Le diagnostic reçu n'est pas un JSON valide.",
+        "Le diagnostic généré n'est pas un JSON valide.",
         502
       );
     }
 
-    if (!validDiagnostic(result)) {
+    if (!isDiagnostic(result)) {
       throw new ApiError(
         "Le diagnostic reçu est incomplet ou invalide.",
         502
@@ -487,21 +444,16 @@ respectant exactement cette structure :
       success: true,
       result: {
         ...result,
-        company: company.trim(),
-        sector: sector.trim()
+        company,
+        sector
       }
     });
 
   } catch (error) {
-    console.error(
-      "BUSINESS DOCTOR AI ERROR:",
-      error
-    );
+    console.error("BUSINESS DOCTOR AI ERROR:", error);
 
     const status =
-      error instanceof ApiError
-        ? error.status
-        : 503;
+      error instanceof ApiError ? error.status : 500;
 
     const message =
       error instanceof Error
